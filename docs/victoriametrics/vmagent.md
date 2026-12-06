@@ -1334,7 +1334,9 @@ See also:
 We recommend setting up regular scraping of this page either through `vmagent` itself or by a Prometheus-compatible scraper,
 so that the exported metrics may be analyzed later.
 
-{{% available_from "#" %}} The `vmagent_http_request_duration_seconds` histogram measures local handling time
+{{% available_from "#" %}} Per-endpoint HTTP ingestion duration histograms are disabled by default.
+Set `-metrics.enableIngestionRequestDuration=true` to enable them. The
+`vmagent_http_request_duration_seconds` histogram measures local handling time
 for write requests on the main HTTP listener, including parsing and enqueueing. It records successful requests
 and write-handler errors. The `path` and `protocol` labels match the HTTP request counters, so aliases, tenant IDs
 and Pushgateway job names share the histogram for the canonical endpoint.

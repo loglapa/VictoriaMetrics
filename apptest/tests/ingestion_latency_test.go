@@ -8,39 +8,59 @@ import (
 )
 
 func TestClusterIngestionLatency(t *testing.T) {
-	tc := apptest.NewTestCase(t)
-	defer tc.Stop()
-	vmstorage := tc.MustStartVmstorage("vmstorage", []string{
-		"-storageDataPath=" + tc.Dir() + "/vmstorage",
-	})
-	vminsert := tc.MustStartVminsert("vminsert", []string{
-		"-storageNode=" + vmstorage.VminsertAddr(),
-	})
-	defer tc.StopApp("vminsert")
+	for _, mode := range []struct {
+		name  string
+		value string
+	}{
+		{"default", ""},
+		{"disabled", "false"},
+		{"enabled", "true"},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			tc := apptest.NewTestCase(t)
+			defer tc.Stop()
+			var flags []string
+			if mode.value != "" {
+				flags = append(flags, "-metrics.enableIngestionRequestDuration="+mode.value)
+			}
+			enabled := mode.value == "true"
 
-	t.Run("vminsert", func(t *testing.T) {
-		testIngestionLatency(t, tc.Client(), vminsert, "vminsert_http_request_duration_seconds", true, "/insert/17", "/insert/23")
-		vminsert.GetIntMetric(t, "vminsert_request_duration_seconds_count ")
-	})
+			vmstorage := tc.MustStartVmstorage("vmstorage", []string{
+				"-storageDataPath=" + tc.Dir() + "/vmstorage",
+			})
+			vminsert := tc.MustStartVminsert("vminsert", append([]string{
+				"-storageNode=" + vmstorage.VminsertAddr(),
+			}, flags...))
+			defer tc.StopApp("vminsert")
 
-	vmagent := tc.MustStartDefaultRWVmagent("vmagent", []string{
-		"-remoteWrite.url=http://" + vminsert.HTTPAddr() + "/insert/17/prometheus/api/v1/write",
-		"-enableMultitenantHandlers",
-	})
-	defer tc.StopApp("vmagent")
+			t.Run("vminsert", func(t *testing.T) {
+				testIngestionLatency(t, tc.Client(), vminsert, "vminsert", "vm", enabled, true, "/insert/17", "/insert/23")
+				if got := vminsert.GetIntMetric(t, "vminsert_request_duration_seconds_count "); got < 8 {
+					t.Errorf("legacy aggregate duration count = %d, want at least 8", got)
+				}
+			})
+			vmagent := tc.MustStartDefaultRWVmagent("vmagent", append([]string{
+				"-remoteWrite.url=http://" + vminsert.HTTPAddr() + "/insert/17/prometheus/api/v1/write",
+				"-enableMultitenantHandlers",
+			}, flags...))
+			defer tc.StopApp("vmagent")
 
-	t.Run("vmagent", func(t *testing.T) {
-		testIngestionLatency(t, tc.Client(), vmagent, "vmagent_http_request_duration_seconds", false, "", "/insert/17")
-	})
+			t.Run("vmagent", func(t *testing.T) {
+				testIngestionLatency(t, tc.Client(), vmagent, "vmagent", "vmagent", enabled, false, "", "/insert/17")
+			})
+		})
+	}
 }
 
 type ingestionMetricsApp interface {
 	HTTPAddr() string
+	GetIntMetric(t *testing.T, metricName string) int
 	GetMetricsByPrefix(t *testing.T, prefix string) []float64
 }
 
-func testIngestionLatency(t *testing.T, client *apptest.Client, app ingestionMetricsApp, metric string, cluster bool, prefixes ...string) {
+func testIngestionLatency(t *testing.T, client *apptest.Client, app ingestionMetricsApp, durationPrefix, counterPrefix string, enabled, cluster bool, prefixes ...string) {
 	t.Helper()
+	metric := durationPrefix + "_http_request_duration_seconds"
 	for _, prefix := range prefixes {
 		url := "http://" + app.HTTPAddr() + prefix
 		post := func(path, data string, headers http.Header, wantStatus int) {
@@ -59,22 +79,33 @@ func testIngestionLatency(t *testing.T, client *apptest.Client, app ingestionMet
 		}
 	}
 
-	checkCount := func(path, protocol string, want int) {
-		t.Helper()
-		name := metric + `_count{path="` + path + `", protocol="` + protocol + `"}`
-		got := app.GetMetricsByPrefix(t, name+" ")
-		if len(got) != 1 || got[0] != float64(want) {
-			t.Errorf("%s samples = %v, want [%d]", name, got, want)
-		}
-	}
 	prometheusPath := "/api/v1/import/prometheus"
 	influxPath := "/influx/write"
 	if cluster {
 		prometheusPath = "/insert/{}/prometheus" + prometheusPath
 		influxPath = "/insert/{}" + influxPath
 	}
-	checkCount(prometheusPath, "prometheusimport", len(prefixes))
-	checkCount(influxPath, "influx", 2*len(prefixes))
+	checkCount := func(name string, want int) {
+		t.Helper()
+		if got := app.GetIntMetric(t, name+" "); got != want {
+			t.Errorf("%s = %d, want %d", name, got, want)
+		}
+	}
+	prometheusLabels := `{path="` + prometheusPath + `", protocol="prometheusimport"}`
+	influxLabels := `{path="` + influxPath + `", protocol="influx"}`
+	checkCount(counterPrefix+"_http_requests_total"+prometheusLabels, len(prefixes))
+	checkCount(counterPrefix+"_http_requests_total"+influxLabels, 2*len(prefixes))
+	checkCount(counterPrefix+"_http_request_errors_total"+influxLabels, len(prefixes))
+
+	if !enabled {
+		if samples := app.GetMetricsByPrefix(t, metric); len(samples) != 0 {
+			t.Errorf("got %d samples from %s with duration metrics disabled, want none", len(samples), metric)
+		}
+		return
+	}
+
+	checkCount(metric+"_count"+prometheusLabels, len(prefixes))
+	checkCount(metric+"_count"+influxLabels, 2*len(prefixes))
 
 	counts := app.GetMetricsByPrefix(t, metric+"_count")
 	if len(counts) != 2 {
