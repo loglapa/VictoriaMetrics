@@ -1125,7 +1125,9 @@ By default, the following TCP ports are used:
 - `vmselect` - 8481
 - `vmstorage` - 8482
 
-{{% available_from "#" %}} The `vminsert_http_request_duration_seconds` histogram measures handling time
+{{% available_from "#" %}} Per-endpoint HTTP ingestion duration histograms are disabled by default.
+Set `-metrics.enableIngestionRequestDuration=true` to enable them. The
+`vminsert_http_request_duration_seconds` histogram measures handling time
 for write requests on the main HTTP listener, including successful requests and write-handler errors. The `path`
 and `protocol` labels match the HTTP request counters, so aliases and tenant IDs share the histogram for the
 canonical endpoint.

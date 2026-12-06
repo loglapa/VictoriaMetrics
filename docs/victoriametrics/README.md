@@ -1968,7 +1968,9 @@ VictoriaMetrics exports internal metrics in Prometheus exposition format at `/me
 These metrics [can be scraped](https://github.com/VictoriaMetrics/VictoriaMetrics/blob/master/deployment/docker/prometheus-vm-single.yml)
 via [vmagent](https://docs.victoriametrics.com/victoriametrics/vmagent/) or any other Prometheus-compatible scraper.
 
-{{% available_from "#" %}} The `vminsert_http_request_duration_seconds` histogram measures handling time
+{{% available_from "#" %}} Per-endpoint HTTP ingestion duration histograms are disabled by default.
+Set `-metrics.enableIngestionRequestDuration=true` to enable them. The
+`vminsert_http_request_duration_seconds` histogram measures handling time
 for write requests on the main HTTP listener, including successful requests and write-handler errors. The `path`
 and `protocol` labels match the HTTP request counters and use the same canonical path for each endpoint alias.
 
